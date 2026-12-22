@@ -40,7 +40,7 @@ Environment overrides:
 
 This repository intentionally publishes **immutable firmware Releases** (`sysupgrade.bin` + `SHA256SUMS` + `manifest.json`) instead of a custom `apk` package feed — eliminating signing-key secret management, GitHub Pages hosting, kernel/ABI mismatches, and `/overlay` fragmentation on 16 MiB flash.
 
-Merging to `main` (or pushing a `v*` tag) triggers `.github/workflows/build-rd05.yml`, verifies all images, and updates the `latest` GitHub Release. `.github/workflows/sync-upstream.yml` checks weekly for upstream updates, opens a PR bumping `versions.sh`, and automatically compiles & verifies that PR via `workflow_call` (no PAT required).
+Merging to `main` (or pushing a `v*` tag) triggers `.github/workflows/build-rd05.yml`, verifies all images, and updates the `latest` GitHub Release. `.github/workflows/sync-upstream.yml` checks weekly for upstream `packages`/`luci` updates, compiles & verifies them once via `workflow_call`, **auto-merges to `main` (`[skip ci]`) and publishes the new Release if green**, and only opens a PR for manual review when a build fails, conflicts, or bumps `openwrt/openwrt` core.
 
 On a router built from CI (or configured with `/etc/rd05-update.conf`):
 

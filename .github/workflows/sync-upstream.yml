@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       feeds_only:
-        description: "Only bump packages & luci feeds (safer automated CVE sync)"
+        description: "Only bump packages & luci feeds (auto-merge & release when build succeeds)"
         type: boolean
         default: true
 
@@ -21,6 +21,7 @@ jobs:
     outputs:
       has_updates: ${{ steps.pr.outputs.has_updates }}
       branch: ${{ steps.pr.outputs.branch }}
+      feeds_only: ${{ steps.pr.outputs.feeds_only }}
     steps:
       - uses: actions/checkout@v4
 
@@ -28,14 +29,14 @@ jobs:
         id: sync
         run: ./scripts/sync_upstream.sh --check
 
-      - name: Bump versions.sh and open PR
+      - name: Bump versions.sh and push sync branch
         id: pr
         env:
-          GH_TOKEN: ${{ github.token }}
           FEEDS_ONLY: ${{ github.event.inputs.feeds_only != 'false' && '1' || '0' }}
         run: |
           if [ "${{ steps.sync.outputs.has_updates }}" != "true" ]; then
             echo "has_updates=false" >> "${GITHUB_OUTPUT}"
+            echo "feeds_only=${FEEDS_ONLY}" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           if [ "${FEEDS_ONLY}" = "1" ]; then
@@ -46,6 +47,7 @@ jobs:
           if git diff --quiet versions.sh; then
             echo "No changes after bump"
             echo "has_updates=false" >> "${GITHUB_OUTPUT}"
+            echo "feeds_only=${FEEDS_ONLY}" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
           BRANCH="chore/sync-upstream-$(date -u +%Y%m%d)"
@@ -55,20 +57,97 @@ jobs:
           git add versions.sh
           git commit -m "chore: sync upstream OpenWrt commits ($(date -u +%Y-%m-%d))"
           git push -f origin "${BRANCH}"
-          gh pr create \
-            --title "chore: sync upstream OpenWrt commits ($(date -u +%Y-%m-%d))" \
-            --body "Automated upstream security/feed commit bump. A CI build job runs automatically in this workflow via workflow_call; merge once green to publish a new Release." \
-            --base main \
-            --head "${BRANCH}" || true
           echo "has_updates=true" >> "${GITHUB_OUTPUT}"
           echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
+          echo "feeds_only=${FEEDS_ONLY}" >> "${GITHUB_OUTPUT}"
 
-  # GITHUB_TOKEN PRs do not trigger on: pull_request workflows automatically,
-  # so call the build workflow directly against the bump branch without needing a PAT.
-  build-pr:
+  # Build and verify the bumped branch once inside this workflow via workflow_call
+  # (works cleanly with GITHUB_TOKEN; no PAT required).
+  build:
     needs: check
     if: needs.check.outputs.has_updates == 'true' && needs.check.outputs.branch != ''
     uses: ./.github/workflows/build-rd05.yml
     with:
       ref: ${{ needs.check.outputs.branch }}
       publish_release: false
+
+  finalize:
+    needs: [check, build]
+    if: always() && needs.check.outputs.has_updates == 'true' && needs.check.outputs.branch != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Download verified build artifacts
+        if: needs.build.result == 'success' && needs.check.outputs.feeds_only == '1'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: xiaomi-r4a-rd05-openwrt-*
+          merge-multiple: true
+          path: out
+
+      - name: Auto-merge verified feeds-only bump and publish Release
+        id: automerge
+        if: needs.build.result == 'success' && needs.check.outputs.feeds_only == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+        run: |
+          test -f out/manifest.json
+          TAG="$(jq -r '.release_tag' out/manifest.json)"
+          TESTED_SHA="$(jq -r '.source_commit' out/manifest.json)"
+
+          git fetch origin "${BRANCH}" main
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git merge --no-ff "origin/${BRANCH}" -m "chore: sync upstream feeds (${TAG}) [skip ci]"; then
+            echo "Merge conflict with main; falling back to PR."
+            git merge --abort || true
+            echo "fallback_pr=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          git push origin main
+
+          gh release create "${TAG}" \
+            --target "${TESTED_SHA}" \
+            --title "OpenWrt RD05 ${TAG}" \
+            --notes "Automated upstream packages/luci feeds sync (built and verified once by Sync Upstream OpenWrt)." \
+            --latest \
+            out/*.bin out/SHA256SUMS out/manifest.json
+
+          git push origin --delete "${BRANCH}" || true
+          echo "fallback_pr=false" >> "${GITHUB_OUTPUT}"
+
+      - name: Open PR when build failed, full bump, or auto-merge conflicted
+        if: >-
+          needs.build.result != 'success' ||
+          needs.check.outputs.feeds_only != '1' ||
+          steps.automerge.outputs.fallback_pr == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ needs.check.outputs.branch }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          FEEDS_ONLY: ${{ needs.check.outputs.feeds_only }}
+        run: |
+          if [ "${BUILD_RESULT}" != "success" ]; then
+            TITLE="chore: upstream sync needs attention ($(date -u +%Y-%m-%d))"
+            BODY="Automated upstream sync build failed (\`${BUILD_RESULT}\`). \`main\` and GitHub Releases were left untouched. Inspect the workflow run logs before merging."
+          elif [ "${FEEDS_ONLY}" != "1" ]; then
+            TITLE="chore: sync upstream OpenWrt core commits ($(date -u +%Y-%m-%d))"
+            BODY="Full upstream bump (including \`openwrt/openwrt\` and/or \`rtl819x-base\`) passed CI build & verification. Review and merge when ready to publish a new Release."
+          else
+            TITLE="chore: sync upstream feeds (merge conflict, $(date -u +%Y-%m-%d))"
+            BODY="Verified feeds-only bump could not auto-merge cleanly onto \`main\`. Resolve conflicts and merge to publish a new Release."
+          fi
+          gh pr create \
+            --title "${TITLE}" \
+            --body "${BODY}" \
+            --base main \
+            --head "${BRANCH}" || true
