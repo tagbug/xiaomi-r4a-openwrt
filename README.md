@@ -34,6 +34,21 @@ Environment overrides:
 | `openwrt-rtl819x-rtl8197f-xiaomi_r4_rd05-squashfs-kernel-cs6c.bin` | `kernel` (`0x060000`, max `0x2f0000`) | Self-extracting LZMA kernel loader (`0x80cf0000`) with 16-byte `cs6c` header (`sum16=0x0000`) |
 | `openwrt-rtl819x-rtl8197f-xiaomi_r4_rd05-squashfs-rootfs.bin` | `rootfs` (`0x350000`, max `0x530000`) | SquashFS image |
 | `openwrt-rtl819x-rtl8197f-xiaomi_r4_rd05-squashfs-sysupgrade.bin` | `sysupgrade` (`0x060000+`) | Combined image (`kernel` padded to `0x2f0000` + `rootfs` + `fwtool` metadata) |
+| `SHA256SUMS` / `manifest.json` | Release metadata | Checksums and machine-readable index for `rd05-update` |
+
+## Updating From GitHub Releases (Immutable Firmware Model)
+
+This repository intentionally publishes **immutable firmware Releases** (`sysupgrade.bin` + `SHA256SUMS` + `manifest.json`) instead of a custom `apk` package feed — eliminating signing-key secret management, GitHub Pages hosting, kernel/ABI mismatches, and `/overlay` fragmentation on 16 MiB flash.
+
+Merging to `main` (or pushing a `v*` tag) triggers `.github/workflows/build-rd05.yml`, verifies all images, and updates the `latest` GitHub Release. `.github/workflows/sync-upstream.yml` checks weekly for upstream updates, opens a PR bumping `versions.sh`, and automatically compiles & verifies that PR via `workflow_call` (no PAT required).
+
+On a router built from CI (or configured with `/etc/rd05-update.conf`):
+
+```sh
+rd05-update --check       # Compare /etc/rd05-build-info against releases/latest/download/manifest.json
+rd05-update --download    # Download and verify SHA-256 into /tmp/rd05-update/
+rd05-update --apply       # Download, verify SHA-256, and run sysupgrade (keeping config)
+```
 
 ## Repository Layout
 

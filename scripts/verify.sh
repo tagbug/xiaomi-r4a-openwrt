@@ -68,4 +68,23 @@ PY
 if [ -f "${OUT_DIR}/SHA256SUMS" ]; then
 	(cd "${OUT_DIR}" && sha256sum -c SHA256SUMS)
 fi
+if [ -f "${OUT_DIR}/manifest.json" ]; then
+	python3 - "${OUT_DIR}" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+m = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+assert m["device"] == "xiaomi,r4-rd05", f"unexpected device: {m['device']!r}"
+for key in ("kernel", "rootfs", "sysupgrade"):
+    item = m[key]
+    p = out / item["file"]
+    assert p.is_file(), f"manifest asset missing: {p}"
+    data = p.read_bytes()
+    assert len(data) == item["size"], f"{key} size mismatch: {len(data)} != {item['size']}"
+    sha = hashlib.sha256(data).hexdigest()
+    assert sha == item["sha256"], f"{key} sha256 mismatch: {sha} != {item['sha256']}"
+print(f"manifest.json: OK (tag={m['release_tag']}, kernel={m['kernel_version']})")
+PY
+fi
 say "All artifact verification gates passed"

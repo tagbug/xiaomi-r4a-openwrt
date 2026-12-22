@@ -2,6 +2,21 @@ name: Build RD05 OpenWrt
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish GitHub Release with built images, SHA256SUMS, and manifest.json"
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      ref:
+        description: "Git ref or branch to build (used by sync-upstream PR verification)"
+        type: string
+        default: ""
+      publish_release:
+        description: "Publish GitHub Release after build succeeds"
+        type: boolean
+        default: false
   push:
     branches: [main]
     tags: ["v*"]
@@ -18,7 +33,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: build-rd05-${{ github.ref }}
+  group: build-rd05-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -28,6 +43,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       - name: Run privacy & syntax verification
         run: ./scripts/verify.sh
@@ -54,27 +71,53 @@ jobs:
           restore-keys: |
             owrt-dl-
 
+      - name: Compute release tag
+        id: meta
+        run: |
+          BUILD_SHA="$(git rev-parse HEAD)"
+          SHORT_SHA="${BUILD_SHA::7}"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [[ -z "${{ inputs.ref }}" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="r$(date -u +%Y%m%d)-${SHORT_SHA}"
+          fi
+          echo "source_commit=${BUILD_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
       - name: Build OpenWrt (Linux 6.18 / apk) for RD05
         env:
           OPENWRT_CACHE_DIR: ${{ github.workspace }}/dl-cache
+          UPDATE_REPO: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ steps.meta.outputs.source_commit }}
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
         run: ./scripts/build.sh
 
-      - name: Verify built firmware images
-        run: ./scripts/verify.sh out
+      - name: Verify built firmware images and manifest.json
+        run: |
+          test -f out/manifest.json
+          ./scripts/verify.sh out
 
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: xiaomi-r4a-rd05-openwrt-${{ github.sha }}
+          name: xiaomi-r4a-rd05-openwrt-${{ steps.meta.outputs.release_tag }}
           path: out/
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
+        if: >-
+          startsWith(github.ref, 'refs/tags/v') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release) ||
+          (github.event_name == 'workflow_call' && inputs.publish_release)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: OpenWrt RD05 ${{ steps.meta.outputs.release_tag }}
+          make_latest: "true"
           files: |
             out/*.bin
             out/SHA256SUMS
+            out/manifest.json
           generate_release_notes: true

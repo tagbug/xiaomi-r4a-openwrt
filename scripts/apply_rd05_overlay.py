@@ -277,6 +277,132 @@ exit 0
         "\t\tfi",
     )
 
+    # 6d. Install lightweight GitHub Release updater (rd05-update)
+    upd_bin = tgt / "base-files/usr/bin/rd05-update"
+    upd_bin.parent.mkdir(parents=True, exist_ok=True)
+    upd_bin.write_text(
+        """#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Check, verify, and apply Xiaomi R4A Gigabit (RD05) OpenWrt sysupgrade releases.
+#
+# Usage:
+#   rd05-update [--repo OWNER/REPO] [--check|--download|--apply [-n]]
+
+set -eu
+
+CONF="/etc/rd05-update.conf"
+INFO="/etc/rd05-build-info"
+[ -f "$CONF" ] && . "$CONF"
+[ -f "$INFO" ] && . "$INFO"
+
+REPO="${UPDATE_REPO:-}"
+MODE="check"
+SYSUPGRADE_ARGS=""
+TMPDIR="/tmp/rd05-update"
+
+while [ $# -gt 0 ]; do
+\tcase "$1" in
+\t\t--repo)
+\t\t\tREPO="$2"
+\t\t\tshift 2
+\t\t\t;;
+\t\t--check)
+\t\t\tMODE="check"
+\t\t\tshift
+\t\t\t;;
+\t\t--download)
+\t\t\tMODE="download"
+\t\t\tshift
+\t\t\t;;
+\t\t--apply)
+\t\t\tMODE="apply"
+\t\t\tshift
+\t\t\t;;
+\t\t-n)
+\t\t\tSYSUPGRADE_ARGS="$SYSUPGRADE_ARGS -n"
+\t\t\tshift
+\t\t\t;;
+\t\t-h|--help)
+\t\t\techo "Usage: rd05-update [--repo OWNER/REPO] [--check|--download|--apply [-n]]"
+\t\t\texit 0
+\t\t\t;;
+\t\t*)
+\t\t\techo "Unknown option: $1" >&2
+\t\t\texit 2
+\t\t\t;;
+\tesac
+done
+
+if [ -z "$REPO" ]; then
+\techo "ERROR: update repo not configured (set UPDATE_REPO in $CONF or pass --repo OWNER/REPO)" >&2
+\texit 1
+fi
+
+MANIFEST_URL="https://github.com/${REPO}/releases/latest/download/manifest.json"
+mkdir -p "$TMPDIR"
+MANIFEST="${TMPDIR}/manifest.json"
+
+fetch() {
+\tuclient-fetch -q -O "$2" "$1"
+}
+
+fetch "$MANIFEST_URL" "$MANIFEST"
+
+CUR_TAG="${RELEASE_TAG:-unknown}"
+CUR_OWRT="${OPENWRT_COMMIT:-unknown}"
+CUR_PKG="${FEED_PACKAGES_COMMIT:-unknown}"
+CUR_LUCI="${FEED_LUCI_COMMIT:-unknown}"
+
+NEW_TAG="$(jsonfilter -i "$MANIFEST" -e '@.release_tag')"
+NEW_OWRT="$(jsonfilter -i "$MANIFEST" -e '@.openwrt_commit')"
+NEW_PKG="$(jsonfilter -i "$MANIFEST" -e '@.feed_packages_commit')"
+NEW_LUCI="$(jsonfilter -i "$MANIFEST" -e '@.feed_luci_commit')"
+NEW_KVER="$(jsonfilter -i "$MANIFEST" -e '@.kernel_version')"
+ASSET="$(jsonfilter -i "$MANIFEST" -e '@.sysupgrade.file')"
+EXPECT_SHA="$(jsonfilter -i "$MANIFEST" -e '@.sysupgrade.sha256')"
+
+echo "Current: ${CUR_TAG} (openwrt=${CUR_OWRT}, pkg=${CUR_PKG}, luci=${CUR_LUCI})"
+echo "Latest:  ${NEW_TAG} (kernel=${NEW_KVER}, openwrt=${NEW_OWRT}, pkg=${NEW_PKG}, luci=${NEW_LUCI})"
+
+if [ "$MODE" = "check" ]; then
+\tif [ "$CUR_TAG" = "$NEW_TAG" ] && [ "$CUR_OWRT" = "$NEW_OWRT" ] && [ "$CUR_PKG" = "$NEW_PKG" ] && [ "$CUR_LUCI" = "$NEW_LUCI" ]; then
+\t\techo "Status:  up-to-date"
+\telse
+\t\techo "Status:  update available (${ASSET})"
+\tfi
+\texit 0
+fi
+
+IMG_URL="https://github.com/${REPO}/releases/download/${NEW_TAG}/${ASSET}"
+IMG_PATH="${TMPDIR}/${ASSET}"
+
+echo "Downloading ${IMG_URL} ..."
+fetch "$IMG_URL" "$IMG_PATH"
+
+GOT_SHA="$(sha256sum "$IMG_PATH" | awk '{print $1}')"
+if [ "$GOT_SHA" != "$EXPECT_SHA" ]; then
+\techo "ERROR: SHA-256 mismatch (got $GOT_SHA, expected $EXPECT_SHA)" >&2
+\trm -f "$IMG_PATH"
+\texit 1
+fi
+echo "SHA-256 verified: ${GOT_SHA}"
+
+if [ "$MODE" = "download" ]; then
+\techo "Saved to ${IMG_PATH}"
+\texit 0
+fi
+
+echo "Running: sysupgrade ${SYSUPGRADE_ARGS} ${IMG_PATH}"
+exec sysupgrade $SYSUPGRADE_ARGS "$IMG_PATH"
+""",
+        encoding="utf-8",
+    )
+    chmod_x(upd_bin)
+
+    keep_d = tgt / "base-files/lib/upgrade/keep.d/rd05-update"
+    keep_d.parent.mkdir(parents=True, exist_ok=True)
+    keep_d.write_text("/etc/rd05-update.conf\n", encoding="utf-8")
+
     # 7. Add RD05 sysupgrade guard & partition layout in platform.sh
     plat_sh = tgt / "base-files/lib/upgrade/platform.sh"
     replace_once(

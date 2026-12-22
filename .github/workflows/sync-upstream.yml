@@ -17,7 +17,10 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    outputs:
+      has_updates: ${{ steps.pr.outputs.has_updates }}
+      branch: ${{ steps.pr.outputs.branch }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,11 +29,15 @@ jobs:
         run: ./scripts/sync_upstream.sh --check
 
       - name: Bump versions.sh and open PR
-        if: steps.sync.outputs.has_updates == 'true'
+        id: pr
         env:
           GH_TOKEN: ${{ github.token }}
           FEEDS_ONLY: ${{ github.event.inputs.feeds_only != 'false' && '1' || '0' }}
         run: |
+          if [ "${{ steps.sync.outputs.has_updates }}" != "true" ]; then
+            echo "has_updates=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
           if [ "${FEEDS_ONLY}" = "1" ]; then
             ./scripts/sync_upstream.sh --bump --feeds-only
           else
@@ -38,17 +45,30 @@ jobs:
           fi
           if git diff --quiet versions.sh; then
             echo "No changes after bump"
+            echo "has_updates=false" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
-          BRANCH="chore/sync-upstream-$(date +%Y%m%d)"
+          BRANCH="chore/sync-upstream-$(date -u +%Y%m%d)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "${BRANCH}"
           git add versions.sh
-          git commit -m "chore: sync upstream OpenWrt commits ($(date +%Y-%m-%d))"
+          git commit -m "chore: sync upstream OpenWrt commits ($(date -u +%Y-%m-%d))"
           git push -f origin "${BRANCH}"
           gh pr create \
-            --title "chore: sync upstream OpenWrt commits ($(date +%Y-%m-%d))" \
-            --body "Automated upstream security/feed commit bump. Review CI build output before merging." \
+            --title "chore: sync upstream OpenWrt commits ($(date -u +%Y-%m-%d))" \
+            --body "Automated upstream security/feed commit bump. A CI build job runs automatically in this workflow via workflow_call; merge once green to publish a new Release." \
             --base main \
             --head "${BRANCH}" || true
+          echo "has_updates=true" >> "${GITHUB_OUTPUT}"
+          echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
+
+  # GITHUB_TOKEN PRs do not trigger on: pull_request workflows automatically,
+  # so call the build workflow directly against the bump branch without needing a PAT.
+  build-pr:
+    needs: check
+    if: needs.check.outputs.has_updates == 'true' && needs.check.outputs.branch != ''
+    uses: ./.github/workflows/build-rd05.yml
+    with:
+      ref: ${{ needs.check.outputs.branch }}
+      publish_release: false

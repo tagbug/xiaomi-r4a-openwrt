@@ -20,6 +20,7 @@ Fresh OpenWrt builds ship without a root password. Before connecting the router 
 
 Because `realtek/rtl8197f` is not yet merged in official mainline OpenWrt:
 - `versions.sh` pins exact commits for `openwrt/openwrt`, `feed/packages`, `project/luci`, and the `rtl819x` base overlay.
-- `.github/workflows/sync-upstream.yml` checks weekly for new upstream commits and opens a Pull Request updating `versions.sh` (defaulting to `--feeds-only` for lower-risk automated userspace CVE bumps).
-- `.github/workflows/build-rd05.yml` rebuilds and verifies `cs6c`, SquashFS, size bounds, `fwtool` metadata, and SHA-256 checksums before publishing artifacts.
+- `.github/workflows/sync-upstream.yml` checks weekly for new upstream commits, opens a Pull Request updating `versions.sh` (defaulting to `--feeds-only` for lower-risk automated userspace CVE bumps), and invokes `build-rd05.yml` directly via `workflow_call` so the bump PR is compile-tested automatically without requiring a personal access token.
+- `.github/workflows/build-rd05.yml` rebuilds and verifies `cs6c`, SquashFS, size bounds, `fwtool` metadata, `SHA256SUMS`, and `manifest.json`, then publishes immutable GitHub Releases (no self-hosted `apk` feed or signing-key secret needed).
+- Built images include `/usr/bin/rd05-update` to check, SHA-256 verify, and apply `sysupgrade.bin` directly from the latest GitHub Release.
 - Out-of-tree kernel drivers (`rtl819x-eth`, `rtl8192fe`) still require manual review and hardware testing when advancing major Linux kernel versions.
