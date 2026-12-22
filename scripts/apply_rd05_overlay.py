@@ -149,6 +149,134 @@ TARGET_DEVICES += xiaomi_r4_rd05
             "\telectra,rx23302|transerv,ts7022|xiaomi,r4-rd05) ;;",
         )
 
+    # 6b. Set Ethernet LAN/WAN MAC addresses from stock nvram on xiaomi,r4-rd05
+    #     (RD05's factory H601 header holds generic placeholder MACs, while the
+    #     unique per-device ethaddr/ethaddr_wan values live in nvram).
+    rd05_mac = tgt / "base-files/etc/uci-defaults/07_rd05_macaddr"
+    rd05_mac.write_text(
+        """#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+. /lib/functions.sh
+
+[ "$(board_name)" = "xiaomi,r4-rd05" ] || exit 0
+
+nvram_get() {
+\tlocal mtd
+\tmtd=$(grep -m1 '"nvram"' /proc/mtd | cut -d: -f1)
+\t[ -n "$mtd" ] || return 1
+\tdd if="/dev/$mtd" bs=1 skip=4 2>/dev/null | tr '\\0' '\\n' | sed -n "s/^${1}=//p" | head -n1
+}
+
+is_mac() {
+\tcase "$1" in
+\t\t[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]:[0-9a-fA-F][0-9a-fA-F]) return 0 ;;
+\t\t*) return 1 ;;
+\tesac
+}
+
+lan_mac=$(nvram_get ethaddr | tr 'A-F' 'a-f')
+wan_mac=$(nvram_get ethaddr_wan | tr 'A-F' 'a-f')
+changed=0
+
+if is_mac "$lan_mac"; then
+\tuci -q set network.dev_eth0=device
+\tuci -q set network.dev_eth0.name='eth0'
+\tuci -q set network.dev_eth0.macaddr="$lan_mac"
+\tfor sec in $(uci -q show network | sed -n 's/^network\\.\\([^.=]*\\)=device$/\\1/p'); do
+\t\t[ "$(uci -q get network."$sec".name)" = "br-lan" ] || continue
+\t\tuci -q set network."$sec".macaddr="$lan_mac"
+\tdone
+\tchanged=1
+fi
+
+if is_mac "$wan_mac"; then
+\tuci -q set network.dev_wan=device
+\tuci -q set network.dev_wan.name='eth0.8'
+\tuci -q set network.dev_wan.macaddr="$wan_mac"
+\tchanged=1
+fi
+
+[ "$changed" = "1" ] && uci commit network
+exit 0
+""",
+        encoding="utf-8",
+    )
+    chmod_x(rd05_mac)
+
+    # 6c. Use safe OpenWrt Wi-Fi defaults on xiaomi,r4-rd05 (disabled, no weak
+    #     hardcoded PSK or foreign country/SSID inherited from TS-7022).
+    wifi_detect = tgt / "base-files/lib/wifi/rtl8192cd.sh"
+    replace_once(
+        wifi_detect,
+        "\t\tif rtl8192cd_is_5g \"$dev\"; then\n"
+        "\t\t\tband=5g; channel=36; htmode=VHT80; ssid=TS-7022-5G\n"
+        "\t\telse\n"
+        "\t\t\tband=2g; channel=1; htmode=HT20; ssid=TS-7022\n"
+        "\t\tfi\n\n"
+        "\t\tuci -q batch <<-EOF\n"
+        "\t\t\tset wireless.radio${devidx}=wifi-device\n"
+        "\t\t\tset wireless.radio${devidx}.type=rtl8192cd\n"
+        "\t\t\tset wireless.radio${devidx}.ifname=${dev}\n"
+        "\t\t\tset wireless.radio${devidx}.band=${band}\n"
+        "\t\t\tset wireless.radio${devidx}.channel=${channel}\n"
+        "\t\t\tset wireless.radio${devidx}.htmode=${htmode}\n"
+        "\t\t\tset wireless.radio${devidx}.country=RU\n"
+        "\t\t\tset wireless.radio${devidx}.disabled=0\n"
+        "\t\t\tset wireless.default_radio${devidx}=wifi-iface\n"
+        "\t\t\tset wireless.default_radio${devidx}.device=radio${devidx}\n"
+        "\t\t\tset wireless.default_radio${devidx}.network=lan\n"
+        "\t\t\tset wireless.default_radio${devidx}.mode=ap\n"
+        "\t\t\tset wireless.default_radio${devidx}.ssid=${ssid}\n"
+        "\t\t\tset wireless.default_radio${devidx}.encryption=psk2+ccmp\n"
+        "\t\t\tset wireless.default_radio${devidx}.key=1234567890\n"
+        "EOF",
+        "\t\tif [ \"$(board_name 2>/dev/null)\" = \"xiaomi,r4-rd05\" ]; then\n"
+        "\t\t\tif rtl8192cd_is_5g \"$dev\"; then\n"
+        "\t\t\t\tband=5g; channel=36; htmode=VHT80; ssid=OpenWrt-5G\n"
+        "\t\t\telse\n"
+        "\t\t\t\tband=2g; channel=1; htmode=HT20; ssid=OpenWrt\n"
+        "\t\t\tfi\n"
+        "\t\t\tuci -q batch <<-EOF\n"
+        "\t\t\t\tset wireless.radio${devidx}=wifi-device\n"
+        "\t\t\t\tset wireless.radio${devidx}.type=rtl8192cd\n"
+        "\t\t\t\tset wireless.radio${devidx}.ifname=${dev}\n"
+        "\t\t\t\tset wireless.radio${devidx}.band=${band}\n"
+        "\t\t\t\tset wireless.radio${devidx}.channel=${channel}\n"
+        "\t\t\t\tset wireless.radio${devidx}.htmode=${htmode}\n"
+        "\t\t\t\tset wireless.radio${devidx}.disabled=1\n"
+        "\t\t\t\tset wireless.default_radio${devidx}=wifi-iface\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.device=radio${devidx}\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.network=lan\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.mode=ap\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.ssid=${ssid}\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.encryption=none\n"
+        "EOF\n"
+        "\t\telse\n"
+        "\t\t\tif rtl8192cd_is_5g \"$dev\"; then\n"
+        "\t\t\t\tband=5g; channel=36; htmode=VHT80; ssid=TS-7022-5G\n"
+        "\t\t\telse\n"
+        "\t\t\t\tband=2g; channel=1; htmode=HT20; ssid=TS-7022\n"
+        "\t\t\tfi\n"
+        "\t\t\tuci -q batch <<-EOF\n"
+        "\t\t\t\tset wireless.radio${devidx}=wifi-device\n"
+        "\t\t\t\tset wireless.radio${devidx}.type=rtl8192cd\n"
+        "\t\t\t\tset wireless.radio${devidx}.ifname=${dev}\n"
+        "\t\t\t\tset wireless.radio${devidx}.band=${band}\n"
+        "\t\t\t\tset wireless.radio${devidx}.channel=${channel}\n"
+        "\t\t\t\tset wireless.radio${devidx}.htmode=${htmode}\n"
+        "\t\t\t\tset wireless.radio${devidx}.country=RU\n"
+        "\t\t\t\tset wireless.radio${devidx}.disabled=0\n"
+        "\t\t\t\tset wireless.default_radio${devidx}=wifi-iface\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.device=radio${devidx}\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.network=lan\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.mode=ap\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.ssid=${ssid}\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.encryption=psk2+ccmp\n"
+        "\t\t\t\tset wireless.default_radio${devidx}.key=1234567890\n"
+        "EOF\n"
+        "\t\tfi",
+    )
+
     # 7. Add RD05 sysupgrade guard & partition layout in platform.sh
     plat_sh = tgt / "base-files/lib/upgrade/platform.sh"
     replace_once(
