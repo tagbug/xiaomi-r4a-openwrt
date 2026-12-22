@@ -11,7 +11,7 @@ say() { printf '[verify] %s\n' "$*"; }
 
 # 1. Generic privacy & secret hygiene scan (never hardcode personal values here)
 say "Checking repository files for accidental paths, private keys, tokens, or MACs..."
-if grep -rnE --exclude="verify.sh" '(/home/[A-Za-z0-9_.-]+/|/Users/[A-Za-z0-9_.-]+/|BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})' \
+if grep -rnE --exclude="verify.sh" --exclude-dir=__pycache__ --exclude="*.pyc" '(/home/[A-Za-z0-9_.-]+/|/Users/[A-Za-z0-9_.-]+/|BEGIN [A-Z ]*PRIVATE KEY|gh[pousr]_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5})' \
 	"${HERE}/README.md" "${HERE}/versions.sh" "${HERE}/docs" "${HERE}/rd05" "${HERE}/scripts" "${HERE}/.github" 2>/dev/null; then
 	echo "ERROR: privacy/secret hygiene check matched a forbidden pattern!" >&2
 	exit 1
