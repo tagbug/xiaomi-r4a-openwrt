@@ -1,0 +1,28 @@
+# Build workspaces & downloads
+build/
+dl/
+out/
+work/
+staging_dir/
+tmp/
+
+# Device backups, calibration dumps, and secrets (NEVER commit)
+backups/
+backup/
+*.dump
+*.eeprom
+*.nvram
+.env
+*.secret
+*.key
+*.pem
+
+# Compiled artifacts & caches
+__pycache__/
+*.pyc
+*.bin
+*.ipk
+*.apk
+*.img
+*.tar.*
+*.log

@@ -1,0 +1,25 @@
+# Privacy, Security & Continuous Maintenance Model
+
+## What Is Strictly Excluded
+
+This public repository intentionally excludes:
+- Stock firmware backups, `nvram` dumps, `bdata`, and `factory` RF calibration blobs
+- Serial numbers, MAC addresses, router IDs, and device credentials
+- Local filesystem paths, LAN topology, internal hostnames, and SSH keys/tokens
+
+`./scripts/verify.sh` enforces a static privacy sanity scan before builds and CI artifacts are uploaded.
+
+## Default Post-Flash Hardening
+
+Fresh OpenWrt builds ship without a root password. Before connecting the router to an untrusted network:
+1. Set a strong `root` password via SSH or LuCI.
+2. Configure your regulatory domain (`country`), timezone, and NTP servers.
+3. Configure WPA2 (or WPA3 where supported by your wireless driver) with strong unique passphrases.
+
+## Continuous Security Sync
+
+Because `realtek/rtl8197f` is not yet merged in official mainline OpenWrt:
+- `versions.sh` pins exact commits for `openwrt/openwrt`, `feed/packages`, `project/luci`, and the `rtl819x` base overlay.
+- `.github/workflows/sync-upstream.yml` checks weekly for new upstream commits and opens a Pull Request updating `versions.sh` (defaulting to `--feeds-only` for lower-risk automated userspace CVE bumps).
+- `.github/workflows/build-rd05.yml` rebuilds and verifies `cs6c`, SquashFS, size bounds, `fwtool` metadata, and SHA-256 checksums before publishing artifacts.
+- Out-of-tree kernel drivers (`rtl819x-eth`, `rtl8192fe`) still require manual review and hardware testing when advancing major Linux kernel versions.

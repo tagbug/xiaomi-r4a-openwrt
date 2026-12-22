@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Xiaomi Mi Router 4A Gigabit Edition — Hardware Revision RD05
+ * (Realtek RTL8197FH-VG + RTL8367D + RTL8812FE + 128 MiB RAM + 16 MiB SPI NOR)
+ *
+ * WARNING: For RD05 (Realtek RTL8197FH-VG) ONLY.
+ * Do NOT flash onto MediaTek MT7621 revisions (R4A Gigabit v1/v2).
+ *
+ * Partition map matches Xiaomi stock layout for 0x000000..0x05ffff (read-only):
+ *   0x000000..0x020000  boot        (read-only, stock bootmiwifi bootloader)
+ *   0x020000..0x030000  nvram       (read-only, CRC32 U-Boot env / MACs)
+ *   0x030000..0x040000  bdata       (read-only, board metadata)
+ *   0x040000..0x050000  factory     (read-only, H601 RF calibration)
+ *   0x050000..0x060000  crash       (read-only)
+ *   0x060000..0x350000  kernel      (cs6c 16-byte header, max 0x2f0000)
+ *   0x350000..0x880000  rootfs      (SquashFS, max 0x530000)
+ *   0x880000..0x1000000 rootfs_data (JFFS2 overlay, 7.5 MiB)
+ */
+
+/dts-v1/;
+
+#include "RTL8197FVG.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+/ {
+	compatible = "xiaomi,r4-rd05", "realtek,rtl8197f-soc";
+	model = "Xiaomi Mi Router 4A Gigabit (RD05)";
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x8000000>;
+	};
+
+	aliases {
+		led-boot = &led_sys_amber;
+		led-failsafe = &led_sys_amber;
+		led-running = &led_sys_blue;
+		led-upgrade = &led_sys_amber;
+	};
+
+	chosen {
+		bootargs = "console=ttyS0,115200n8";
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		status = "okay";
+
+		led_net_amber: amber_wan {
+			label = "amber:wan";
+			gpios = <&gpio1 1 GPIO_ACTIVE_LOW>;	/* line 33, E1 */
+			default-state = "off";
+		};
+
+		led_net_blue: blue_wan {
+			label = "blue:wan";
+			gpios = <&gpio1 2 GPIO_ACTIVE_LOW>;	/* line 34, E2 */
+			default-state = "off";
+		};
+
+		led_sys_amber: amber_status {
+			label = "amber:status";
+			gpios = <&gpio1 3 GPIO_ACTIVE_LOW>;	/* line 35, E3 */
+			default-state = "on";
+		};
+
+		led_sys_blue: blue_status {
+			label = "blue:status";
+			gpios = <&gpio1 4 GPIO_ACTIVE_LOW>;	/* line 36, E4 */
+			default-state = "off";
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys-polled";
+		poll-interval = <20>;
+
+		reset {
+			label = "reset";
+			gpios = <&gpio1 22 GPIO_ACTIVE_LOW>;	/* line 54, G6 */
+			linux,code = <KEY_RESTART>;
+			debounce-interval = <60>;
+		};
+	};
+
+	/*
+	 * External RTL8367D switch (chip 0x6642, version 0x0030) on SMI GPIOs:
+	 *   SCK = H0 (line 56, gpio1 24)
+	 *   SDA = G7 (line 55, gpio1 23)
+	 *   RST = H2 (line 58, gpio1 26, active low)
+	 *
+	 * RD05 physical port mapping:
+	 *   port 0 = LAN1, port 1 = LAN2, port 2 = WAN, port 7 = CPU (RGMII EXT1).
+	 *
+	 * realtek,init-regs uses the proven RTL8367D EXT1 RGMII sequence
+	 * (derived from openwrt-rx23302, chip 0x6642/0x0030).
+	 */
+	switch0: switch {
+		compatible = "realtek,rtl8367b";
+		sck-gpios = <&gpio1 24 GPIO_ACTIVE_HIGH>;	/* line 56, H0 */
+		sda-gpios = <&gpio1 23 GPIO_ACTIVE_HIGH>;	/* line 55, G7 */
+		reset-gpios = <&gpio1 26 GPIO_ACTIVE_LOW>;	/* line 58, H2 */
+		realtek,cpu-port = <7>;
+		realtek,init-regs = <
+			0x1b24 0x001f 0x1b24 0x1f1f 0x03f7 0x0000 0x1305 0xc010
+			0x1311 0x1076 0x1307 0x0002 0x121a 0x0001 0x1219 0x0040
+			0x121a 0x0031 0x121a 0x0035 0x0890 0x00ff 0x0891 0x00ff
+			0x0892 0x00ff 0x0073 0x0060 0x0243 0x0086 0x0500 0x0000
+			0x0501 0x0000 0x0510 0x0000 0x0890 0x009f 0x0891 0x009f
+			0x0892 0x009f 0x0893 0x009f 0x0894 0x009f 0x0895 0x009f
+			0x0896 0x009f 0x0897 0x009f 0x0898 0x009f 0x0899 0x009f
+			0x089a 0x009f 0x089b 0x009f 0x089c 0x009f 0x089d 0x009f
+			0x089e 0x009f 0x089f 0x009f 0x08a0 0x009f 0x08a1 0x009f
+			0x08a2 0x008f 0x08a3 0x008f 0x08a4 0x008f 0x08a5 0x008f
+			0x08a6 0x0090 0x0a26 0x0840 0x0a32 0x0bb8 0x0a33 0x0bb8
+			0x0a34 0x0bb8 0x0a35 0x0bb8 0x1106 0x0000 0x1118 0x0000
+			0x1119 0x000b 0x1124 0x0088 0x1219 0x0080 0x121a 0x00bd
+			0x121b 0x00bd 0x12c1 0x0000 0x12cf 0xffff 0x12d7 0x0076
+			0x12d8 0x0076 0x12d9 0x0076 0x12da 0x0076 0x12db 0x0076
+			0x12dc 0x0076 0x12dd 0x0076 0x12de 0x0076 0x12df 0x0076
+			0x12e0 0x0076 0x12e1 0x0076 0x12e2 0x0076 0x12e3 0x0076
+			0x12e4 0x0076 0x12e5 0x0076 0x12e6 0x0076 0x1300 0x0000
+			0x1303 0x07d6 0x1304 0x7544 0x1305 0x0010 0x1307 0x0002
+			0x130c 0x0053 0x1336 0x0050 0x1337 0x0050 0x1338 0x0050
+			0x1339 0x0050 0x133a 0x0050 0x133b 0x0050 0x133c 0x0050
+			0x133f 0x001f 0x1344 0x0200 0x1345 0x0200 0x1346 0x0200
+			0x1347 0x0200 0x1348 0x0200 0x13c2 0x0000 0x13e0 0x0000
+			0x13e2 0x0120 0x1d1a 0x0100 0x1d52 0x2411 0x1d53 0x8000
+			0x1d54 0x0008 0x1d58 0x0000 0x1d59 0x2411 0x1d5a 0x8000
+			0x1d5b 0x0008 0x1d63 0x03f0 0x1f00 0x0000 0x1f02 0x0000
+			0x03f7 0x0000 0x1305 0x0011 0x1310 0x1076 0x03f7 0x0000
+			0x1305 0x0011 0x1311 0x1076 0x03f7 0x0000 0x13c3 0x0001
+			0x13c4 0x1076 0x08a2 0x00ff 0x08a3 0x00ff 0x08a4 0x00ff
+			0x08a5 0x00ff 0x08a6 0x00ff 0x08a7 0x00ff 0x08a8 0x00ff
+			0x08a9 0x00ff 0x08a2 0x008f 0x08a6 0x0090 0x0918 0x0000
+			0x091d 0x0000 0x1119 0x000b 0x1200 0x1fc6 0x121e 0x0794
+			0x12d7 0x0076 0x12f6 0x2e2c 0x1b03 0x0222 0x1d1a 0x0100
+			0x1d1b 0xdd60 0x1d70 0x2000 0x1dad 0x97f3 0x1233 0x06a4
+			0x1234 0x00c8 0x1237 0x0140 0x1238 0x00f0 0x1239 0x0108
+			0x123a 0x0060 0x12af 0x0000 0x12c7 0x0076 0x08a2 0x00ff
+			0x08a3 0x00ff 0x08a4 0x00ff 0x08a5 0x00ff 0x08a6 0x00ff
+			0x121a 0x0239
+		>;
+	};
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&gpio1 {
+	status = "okay";
+};
+
+&ethernet {
+	status = "okay";
+	nvmem-cells = <&ethaddr_factory>;
+	nvmem-cell-names = "mac-address";
+};
+
+&spi0 {
+	status = "okay";
+
+	flash@0 {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <15000000>;
+
+		partitions {
+			compatible = "fixed-partitions";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			partition@0 {
+				label = "boot";
+				reg = <0x000000 0x020000>;
+				read-only;
+			};
+
+			partition@20000 {
+				compatible = "u-boot,env";
+				label = "nvram";
+				reg = <0x020000 0x010000>;
+				read-only;
+			};
+
+			partition@30000 {
+				label = "bdata";
+				reg = <0x030000 0x010000>;
+				read-only;
+			};
+
+			partition@40000 {
+				label = "factory";
+				reg = <0x040000 0x010000>;
+				read-only;
+
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				nvmem-layout {
+					compatible = "fixed-layout";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					/* H601 header (6 bytes) + HW_SETTING_T base MAC */
+					ethaddr_factory: macaddr@7 {
+						compatible = "mac-base";
+						reg = <0x00007 0x6>;
+					};
+				};
+			};
+
+			partition@50000 {
+				label = "crash";
+				reg = <0x050000 0x010000>;
+				read-only;
+			};
+
+			partition@60000 {
+				label = "kernel";
+				reg = <0x060000 0x2f0000>;
+			};
+
+			partition@350000 {
+				label = "rootfs";
+				reg = <0x350000 0x530000>;
+			};
+
+			partition@880000 {
+				label = "rootfs_data";
+				reg = <0x880000 0x780000>;
+			};
+		};
+	};
+};

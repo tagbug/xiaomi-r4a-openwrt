@@ -1,0 +1,80 @@
+name: Build RD05 OpenWrt
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-rd05-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run privacy & syntax verification
+        run: ./scripts/verify.sh
+
+      - name: Maximize free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h
+
+      - name: Install OpenWrt build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc-multilib g++-multilib \
+            gettext git libncurses-dev libssl-dev python3-setuptools python3-pyelftools \
+            rsync swig unzip zlib1g-dev file wget curl zstd libelf-dev jq ccache
+
+      - name: Cache OpenWrt downloads (dl/)
+        uses: actions/cache@v4
+        with:
+          path: dl-cache
+          key: owrt-dl-${{ hashFiles('versions.sh', 'rd05/config/rd05.diffconfig') }}
+          restore-keys: |
+            owrt-dl-
+
+      - name: Build OpenWrt (Linux 6.18 / apk) for RD05
+        env:
+          OPENWRT_CACHE_DIR: ${{ github.workspace }}/dl-cache
+        run: ./scripts/build.sh
+
+      - name: Verify built firmware images
+        run: ./scripts/verify.sh out
+
+      - name: Upload firmware artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-r4a-rd05-openwrt-${{ github.sha }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/*.bin
+            out/SHA256SUMS
+          generate_release_notes: true

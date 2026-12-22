@@ -1,0 +1,66 @@
+CONFIG_TARGET_rtl819x=y
+CONFIG_TARGET_rtl819x_rtl8197f=y
+CONFIG_TARGET_rtl819x_rtl8197f_DEVICE_xiaomi_r4_rd05=y
+
+# Enable official OpenWrt feeds for apk security updates
+CONFIG_FEED_luci=y
+CONFIG_FEED_packages=y
+
+# Base web UI (English default) & core routing stack
+CONFIG_PACKAGE_cgi-io=y
+CONFIG_PACKAGE_libiwinfo=y
+CONFIG_PACKAGE_libiwinfo-data=y
+CONFIG_PACKAGE_liblucihttp=y
+CONFIG_PACKAGE_liblucihttp-ucode=y
+CONFIG_PACKAGE_luci=y
+CONFIG_PACKAGE_luci-app-firewall=y
+CONFIG_PACKAGE_luci-app-package-manager=y
+CONFIG_PACKAGE_luci-base=y
+CONFIG_PACKAGE_luci-light=y
+CONFIG_PACKAGE_luci-mod-admin-full=y
+CONFIG_PACKAGE_luci-mod-network=y
+CONFIG_PACKAGE_luci-mod-status=y
+CONFIG_PACKAGE_luci-mod-system=y
+CONFIG_PACKAGE_luci-proto-ipv6=y
+CONFIG_PACKAGE_luci-proto-ppp=y
+CONFIG_PACKAGE_luci-theme-bootstrap=y
+CONFIG_PACKAGE_ppp=y
+CONFIG_PACKAGE_ppp-mod-pppoe=y
+CONFIG_PACKAGE_rpcd=y
+CONFIG_PACKAGE_rpcd-mod-file=y
+CONFIG_PACKAGE_rpcd-mod-iwinfo=y
+CONFIG_PACKAGE_rpcd-mod-luci=y
+CONFIG_PACKAGE_rpcd-mod-rrdns=y
+CONFIG_PACKAGE_rpcd-mod-ucode=y
+CONFIG_PACKAGE_ucode-mod-html=y
+CONFIG_PACKAGE_ucode-mod-log=y
+CONFIG_PACKAGE_ucode-mod-nl80211=y
+CONFIG_PACKAGE_ucode-mod-rtnl=y
+CONFIG_PACKAGE_uhttpd=y
+CONFIG_PACKAGE_uhttpd-mod-ubus=y
+CONFIG_PACKAGE_wifi-scripts=y
+CONFIG_PACKAGE_swconfig=y
+
+# ZRAM compressed swap (helpful on 128 MiB RAM)
+CONFIG_KERNEL_SWAP=y
+CONFIG_PACKAGE_kmod-zram=y
+CONFIG_PACKAGE_zram-swap=y
+
+# NVMEM cell support for factory MAC reading
+CONFIG_NVMEM=y
+CONFIG_KERNEL_DEVMEM=y
+CONFIG_BUSYBOX_CUSTOM=y
+CONFIG_BUSYBOX_CONFIG_DEVMEM=y
+
+# Optional modules built separately (install via apk without bloating rootfs)
+CONFIG_PACKAGE_kmod-tun=m
+CONFIG_PACKAGE_kmod-wireguard=m
+CONFIG_PACKAGE_wireguard-tools=m
+CONFIG_PACKAGE_luci-proto-wireguard=m
+CONFIG_PACKAGE_kmod-nft-queue=m
+CONFIG_PACKAGE_kmod-nfnetlink-queue=m
+CONFIG_PACKAGE_kmod-nf-tproxy=m
+CONFIG_PACKAGE_kmod-nft-tproxy=m
+CONFIG_PACKAGE_ip-full=m
+CONFIG_PACKAGE_tcpdump-mini=m
+CONFIG_PACKAGE_iperf3=m

@@ -1,0 +1,54 @@
+name: Sync Upstream OpenWrt
+
+on:
+  schedule:
+    # Check weekly for upstream OpenWrt & feed security updates
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      feeds_only:
+        description: "Only bump packages & luci feeds (safer automated CVE sync)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream commits
+        id: sync
+        run: ./scripts/sync_upstream.sh --check
+
+      - name: Bump versions.sh and open PR
+        if: steps.sync.outputs.has_updates == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FEEDS_ONLY: ${{ github.event.inputs.feeds_only != 'false' && '1' || '0' }}
+        run: |
+          if [ "${FEEDS_ONLY}" = "1" ]; then
+            ./scripts/sync_upstream.sh --bump --feeds-only
+          else
+            ./scripts/sync_upstream.sh --bump
+          fi
+          if git diff --quiet versions.sh; then
+            echo "No changes after bump"
+            exit 0
+          fi
+          BRANCH="chore/sync-upstream-$(date +%Y%m%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "${BRANCH}"
+          git add versions.sh
+          git commit -m "chore: sync upstream OpenWrt commits ($(date +%Y-%m-%d))"
+          git push -f origin "${BRANCH}"
+          gh pr create \
+            --title "chore: sync upstream OpenWrt commits ($(date +%Y-%m-%d))" \
+            --body "Automated upstream security/feed commit bump. Review CI build output before merging." \
+            --base main \
+            --head "${BRANCH}" || true

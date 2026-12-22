@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+"""Apply the Xiaomi R4A Gigabit (RD05) board overlay onto an openwrt + rtl819x tree.
+
+Every replacement asserts the exact upstream anchor exists so upstream drift
+fails loudly instead of silently producing a broken image.
+"""
+import shutil
+import stat
+import sys
+from pathlib import Path
+
+
+def replace_once(path: Path, old: str, new: str) -> None:
+    txt = path.read_text(encoding="utf-8")
+    count = txt.count(old)
+    if count != 1:
+        raise RuntimeError(f"{path}: expected anchor exactly once, found {count}:\n{old!r}")
+    path.write_text(txt.replace(old, new, 1), encoding="utf-8")
+
+
+def chmod_x(path: Path) -> None:
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def main() -> None:
+    if len(sys.argv) != 3:
+        raise SystemExit(f"Usage: {sys.argv[0]} <repo_root> <openwrt_build_dir>")
+    repo = Path(sys.argv[1]).resolve()
+    owrt = Path(sys.argv[2]).resolve()
+    tgt = owrt / "target/linux/rtl819x"
+
+    # 1. Copy DTS and helper image scripts
+    shutil.copy2(repo / "rd05/dts/rtl8197f_xiaomi_rd05.dts", tgt / "dts/rtl8197f_xiaomi_rd05.dts")
+    for s in ("rd05_cs6c_header.py", "rd05_full_image.py"):
+        dst = owrt / "scripts" / s
+        shutil.copy2(repo / "rd05/scripts" / s, dst)
+        chmod_x(dst)
+
+    # 2. Copy RD05-only LED config
+    leds_dir = tgt / "base-files/etc/board.d"
+    leds_dir.mkdir(parents=True, exist_ok=True)
+    rd05_leds = leds_dir / "01_leds"
+    if not rd05_leds.exists():
+        rd05_leds.write_text(
+            """#!/bin/sh
+. /lib/functions/uci-defaults.sh
+board_config_update
+case "$(board_name)" in
+xiaomi,r4-rd05)
+\tucidef_set_led_netdev "wan" "WAN" "blue:wan" "eth0.8" "link tx rx"
+\t;;
+esac
+board_config_flush
+exit 0
+""",
+            encoding="utf-8",
+        )
+        chmod_x(rd05_leds)
+
+    # 3. Extend target/linux/rtl819x/image/Makefile with cs6c & rd05-full helpers
+    img_mk = tgt / "image/Makefile"
+    replace_once(
+        img_mk,
+        "LZMA_TEXT_START_MAIN\t:= 0x81000000",
+        "LZMA_TEXT_START_MAIN\t:= 0x81000000\n"
+        "RD05_LZMA_TEXT_START\t:= 0x80cf0000",
+    )
+    replace_once(
+        img_mk,
+        "\t\tLZMA_TEXT_START=$(if $(findstring initramfs,$(notdir $@)),$(LZMA_TEXT_START_INITRAMFS),$(LZMA_TEXT_START_MAIN)) \\\n"
+        "\t\tLOADADDR=0x80000000 \\",
+        "\t\tLZMA_TEXT_START=$(if $(findstring initramfs,$(notdir $@)),$(LZMA_TEXT_START_INITRAMFS),$(if $(filter xiaomi_r4_rd05,$(DEVICE_NAME)),$(RD05_LZMA_TEXT_START),$(LZMA_TEXT_START_MAIN))) \\\n"
+        "\t\tLOADADDR=0x80000000 \\",
+    )
+    replace_once(
+        img_mk,
+        "include $(SUBTARGET).mk",
+        """define Build/rd05-cs6c
+\tpython3 $(TOPDIR)/scripts/rd05_cs6c_header.py \\
+\t\t--signature cs6c \\
+\t\t--start-addr $(RD05_LZMA_TEXT_START) \\
+\t\t--burn-addr 0x00060000 \\
+\t\t--max-size 0x2f0000 \\
+\t\t$@ $@.new && mv $@.new $@ || rm -f $@.new
+endef
+
+define Build/rd05-full
+\tpython3 $(TOPDIR)/scripts/rd05_full_image.py $(IMAGE_KERNEL) $(IMAGE_ROOTFS) $@
+endef
+
+include $(SUBTARGET).mk""",
+    )
+
+    # 4. Append Device/xiaomi_r4_rd05 to target/linux/rtl819x/image/rtl8197f.mk
+    dev_mk = tgt / "image/rtl8197f.mk"
+    dev_mk.write_text(
+        dev_mk.read_text(encoding="utf-8")
+        + """
+define Device/xiaomi_r4_rd05
+  SOC := rtl8197f
+  DEVICE_VENDOR := Xiaomi
+  DEVICE_MODEL := Mi Router 4A Gigabit (RD05)
+  DEVICE_DTS := rtl8197f_xiaomi_rd05
+  CMDLINE := console=ttyS0,115200n8 lpj=5000000 rootfstype=squashfs,jffs2 clk_ignore_unused
+  IMAGE_SIZE := 8384k
+  KERNEL_SIZE := 3080192
+  ROOTFS_SIZE := 5439488
+  KERNEL := kernel-bin | append-dtb | lzma | loader-cmdline-compile | rd05-cs6c
+  KERNEL_INITRAMFS := kernel-bin | append-dtb | lzma | loader-cmdline-compile
+  SUPPORTED_DEVICES += xiaomi,r4-rd05
+  DEVICE_PACKAGES += ip-full ethtool
+  IMAGES := sysupgrade.bin kernel-cs6c.bin rootfs.bin
+  IMAGE/kernel-cs6c.bin := append-kernel
+  IMAGE/rootfs.bin := append-rootfs | pad-rootfs
+  IMAGE/sysupgrade.bin := rd05-full | append-metadata
+endef
+TARGET_DEVICES += xiaomi_r4_rd05
+""",
+        encoding="utf-8",
+    )
+
+    # 5. Add RD05 switch layout in 02_network (LAN1=P0, LAN2=P1, WAN=P2, CPU=P7)
+    net_sh = tgt / "base-files/etc/board.d/02_network"
+    replace_once(
+        net_sh,
+        'ucidef_add_switch "switch0" \\\n'
+        '\t"1:lan" "2:lan" "3:lan" "4:lan" "0:wan" "6t@eth0"',
+        'case "$(board_name)" in\n'
+        'xiaomi,r4-rd05)\n'
+        '\tucidef_add_switch "switch0" \\\n'
+        '\t\t"0:lan" "1:lan" "2:wan" "7t@eth0"\n'
+        '\t;;\n'
+        '*)\n'
+        '\tucidef_add_switch "switch0" \\\n'
+        '\t\t"1:lan" "2:lan" "3:lan" "4:lan" "0:wan" "6t@eth0"\n'
+        '\t;;\n'
+        'esac',
+    )
+
+    # 6. Enable VLAN 9/8 renumbering and auto wifi-config on xiaomi,r4-rd05
+    for rel in (
+        "base-files/etc/uci-defaults/06_switch_vlan_ids",
+        "base-files/etc/uci-defaults/08-wireless-config",
+    ):
+        replace_once(
+            tgt / rel,
+            "\telectra,rx23302|transerv,ts7022) ;;",
+            "\telectra,rx23302|transerv,ts7022|xiaomi,r4-rd05) ;;",
+        )
+
+    # 7. Add RD05 sysupgrade guard & partition layout in platform.sh
+    plat_sh = tgt / "base-files/lib/upgrade/platform.sh"
+    replace_once(
+        plat_sh,
+        "\ttranserv,ts7022)\n"
+        "\t\tKERNEL_SIZE=$((0x240000))\n"
+        "\t\tROOTFS_SIZE=$((0x390000))\n"
+        '\t\tMAGIC="4b4d3730"\n'
+        '\t\tSIG="KM70"\n'
+        '\t\tMODEL="transerv_ts7022"\n'
+        "\t\t;;",
+        "\ttranserv,ts7022)\n"
+        "\t\tKERNEL_SIZE=$((0x240000))\n"
+        "\t\tROOTFS_SIZE=$((0x390000))\n"
+        '\t\tMAGIC="4b4d3730"\n'
+        '\t\tSIG="KM70"\n'
+        '\t\tMODEL="transerv_ts7022"\n'
+        "\t\t;;\n"
+        "\txiaomi,r4-rd05)\n"
+        "\t\tKERNEL_SIZE=$((0x2f0000))\n"
+        "\t\tROOTFS_SIZE=$((0x530000))\n"
+        '\t\tMAGIC="63733663"\n'
+        '\t\tSIG="cs6c"\n'
+        '\t\tMODEL="xiaomi_r4_rd05"\n'
+        '\t\tBURN_ADDR="00060000"\n'
+        "\t\t;;",
+    )
+    replace_once(
+        plat_sh,
+        '\tburn=$(dd if="$img" bs=1 skip=8 count=4 2>/dev/null | hexdump -v -n 4 -e \'1/1 "%02x"\')\n'
+        '\t[ "$burn" = "00030000" ] || {\n'
+        '\t\tv "Kernel burn address $burn is not 00030000 - wrong image."\n'
+        "\t\treturn 1\n"
+        "\t}",
+        '\tburn=$(dd if="$img" bs=1 skip=8 count=4 2>/dev/null | hexdump -v -n 4 -e \'1/1 "%02x"\')\n'
+        '\t[ "$burn" = "${BURN_ADDR:-00030000}" ] || {\n'
+        '\t\tv "Kernel burn address $burn is not ${BURN_ADDR:-00030000} - wrong image."\n'
+        "\t\treturn 1\n"
+        "\t}",
+    )
+
+    # 8. Add RD05 factory H601 / nvram MAC lookup in rtl8192cd.sh
+    wifi_sh = tgt / "base-files/lib/netifd/wireless/rtl8192cd.sh"
+    replace_once(
+        wifi_sh,
+        'rtl_factory_mac() {\n'
+        '\tlocal ifname="$1" mtd off\n'
+        '\tcase "$ifname" in\n'
+        '\t\twlan0) off=$((0x20013)) ;;\n'
+        '\t\twlan1) off=$((0x209d6)) ;;\n'
+        '\t\t*) return 1 ;;\n'
+        '\tesac\n'
+        '\tmtd=$(grep -m1 \'"boot"\' /proc/mtd | cut -d: -f1)\n'
+        '\t[ -n "$mtd" ] || return 1\n'
+        '\t[ "$(dd if="/dev/$mtd" bs=1 skip=$((0x20000)) count=4 2>/dev/null)" = "H601" ] || return 1\n'
+        '\tdd if="/dev/$mtd" bs=1 skip="$off" count=6 2>/dev/null |\n'
+        '\t\thexdump -v -e \'5/1 "%02x:" 1/1 "%02x"\'\n'
+        '}',
+        'rtl_factory_mac() {\n'
+        '\tlocal ifname="$1" mtd off key mac\n'
+        '\tif [ "$(board_name 2>/dev/null)" = "xiaomi,r4-rd05" ]; then\n'
+        '\t\tcase "$ifname" in\n'
+        '\t\t\twlan0) key="wl1_macaddr"; off=$((0x00013)) ;;\n'
+        '\t\t\twlan1) key="wl0_macaddr"; off=$((0x009d6)) ;;\n'
+        '\t\t\t*) return 1 ;;\n'
+        '\t\tesac\n'
+        '\t\tmtd=$(grep -m1 \'"nvram"\' /proc/mtd | cut -d: -f1)\n'
+        '\t\tif [ -n "$mtd" ]; then\n'
+        '\t\t\tmac=$(dd if="/dev/$mtd" bs=1 skip=4 2>/dev/null | tr \'\\0\' \'\\n\' | sed -n "s/^${key}=//p" | head -n1)\n'
+        '\t\t\tcase "$mac" in\n'
+        '\t\t\t\t??:??:??:??:??:??) echo "$mac" | tr \'A-F\' \'a-f\'; return 0 ;;\n'
+        '\t\t\tesac\n'
+        '\t\tfi\n'
+        '\t\tmtd=$(grep -m1 \'"factory"\' /proc/mtd | cut -d: -f1)\n'
+        '\t\t[ -n "$mtd" ] || return 1\n'
+        '\t\t[ "$(dd if="/dev/$mtd" bs=1 count=4 2>/dev/null)" = "H601" ] || return 1\n'
+        '\t\tdd if="/dev/$mtd" bs=1 skip="$off" count=6 2>/dev/null |\n'
+        '\t\t\thexdump -v -e \'5/1 "%02x:" 1/1 "%02x"\'\n'
+        '\t\treturn $?\n'
+        '\tfi\n'
+        '\tcase "$ifname" in\n'
+        '\t\twlan0) off=$((0x20013)) ;;\n'
+        '\t\twlan1) off=$((0x209d6)) ;;\n'
+        '\t\t*) return 1 ;;\n'
+        '\tesac\n'
+        '\tmtd=$(grep -m1 \'"boot"\' /proc/mtd | cut -d: -f1)\n'
+        '\t[ -n "$mtd" ] || return 1\n'
+        '\t[ "$(dd if="/dev/$mtd" bs=1 skip=$((0x20000)) count=4 2>/dev/null)" = "H601" ] || return 1\n'
+        '\tdd if="/dev/$mtd" bs=1 skip="$off" count=6 2>/dev/null |\n'
+        '\t\thexdump -v -e \'5/1 "%02x:" 1/1 "%02x"\'\n'
+        '}',
+    )
+
+    # Note: rx23302's mac_factory is already in RD05 DTS as partition@40000/nvmem-layout.
+    print("RD05 overlay applied cleanly to", owrt)
+
+
+if __name__ == "__main__":
+    main()
