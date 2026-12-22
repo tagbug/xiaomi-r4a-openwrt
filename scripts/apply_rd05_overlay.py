@@ -242,6 +242,49 @@ TARGET_DEVICES += xiaomi_r4_rd05
         '}',
     )
 
+    # 9. Patch RD05 switch port mapping in rtl819x_eth.c (LAN1=P0, LAN2=P1, WAN=P2)
+    #    and encode FDB entries as (port + 1) so port 0 (LAN1) is not treated as empty.
+    eth_c = tgt / "files-6.18/drivers/net/ethernet/rtl819x_eth.c"
+    replace_once(
+        eth_c,
+        "#define RTL_WAN_GNEZDO\t\t0\t/* порт 8367 синего гнезда WAN */",
+        "#define RTL_WAN_GNEZDO\t\t2\t/* RD05: RTL8367D port 2 is WAN */",
+    )
+    replace_once(
+        eth_c,
+        "#define RTL_ROUTER_WAN_DP\t0x01\t/* гнездо 0 */\n"
+        "#define RTL_ROUTER_LAN_DP\t0x18\t/* гнёзда 3 и 4 (LAN1, LAN2) */",
+        "#define RTL_ROUTER_WAN_DP\t0x04\t/* RD05: port 2 (WAN) */\n"
+        "#define RTL_ROUTER_LAN_DP\t0x03\t/* RD05: ports 0 and 1 (LAN1, LAN2) */",
+    )
+    replace_once(
+        eth_c,
+        "\tif (e->port == port && ether_addr_equal(e->mac, mac))\n"
+        "\t\treturn;\n"
+        "\tether_addr_copy(e->mac, mac);\n"
+        "\tWRITE_ONCE(e->port, port);",
+        "\tif (e->port == port + 1 && ether_addr_equal(e->mac, mac))\n"
+        "\t\treturn;\n"
+        "\tether_addr_copy(e->mac, mac);\n"
+        "\tWRITE_ONCE(e->port, port + 1);",
+    )
+    replace_once(
+        eth_c,
+        "\tif (port && !is_multicast_ether_addr(mac) && ether_addr_equal(e->mac, mac))\n"
+        "\t\treturn BIT(port);",
+        "\tif (port && !is_multicast_ether_addr(mac) && ether_addr_equal(e->mac, mac))\n"
+        "\t\treturn BIT(port - 1);",
+    )
+    replace_once(
+        eth_c,
+        "\tif (port && port != RTL_WAN_GNEZDO && port <= 4 &&\n"
+        "\t    ether_addr_equal(e->mac, mac))\n"
+        "\t\treturn BIT(port);",
+        "\tif (port && (port - 1) != RTL_WAN_GNEZDO && (port - 1) <= 4 &&\n"
+        "\t    ether_addr_equal(e->mac, mac))\n"
+        "\t\treturn BIT(port - 1);",
+    )
+
     # Note: rx23302's mac_factory is already in RD05 DTS as partition@40000/nvmem-layout.
     print("RD05 overlay applied cleanly to", owrt)
 
