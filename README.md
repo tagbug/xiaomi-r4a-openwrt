@@ -6,8 +6,12 @@ Reproducible OpenWrt build overlay, verification gates, and GitHub Actions CI fo
 
 ## Status
 
-- **Architecture:** Clean overlay on pinned upstream `openwrt/openwrt` (Linux `6.18`, `apk` ecosystem), `feed/packages`, `project/luci`, and the `rtl819x` target from [`rastral-null/openwrt-ts7022`](https://github.com/rastral-null/openwrt-ts7022) / [`Elengal/openwrt-rx23302`](https://github.com/Elengal/openwrt-rx23302).
-- **Port Status:** Experimental port in bring-up — always keep a full verified backup of your stock partitions (`boot`, `nvram`, `bdata`, `factory`, `crash`) and UART recovery access (`115200 8N1`) before testing new builds.
+- **Architecture:** Clean overlay on pinned upstream `openwrt/openwrt` (Linux `6.18.41`, `apk 3.0.5` ecosystem), `feed/packages`, `project/luci`, and the `rtl819x` target from [`rastral-null/openwrt-ts7022`](https://github.com/rastral-null/openwrt-ts7022) / [`Elengal/openwrt-rx23302`](https://github.com/Elengal/openwrt-rx23302).
+- **Hardware Verification Status (verified on `RD05`):**
+  - Cold boot & UART console (`115200 8N1`), `RTL8367D` switch (`VLAN 9` LAN / `VLAN 8` WAN FID 1), `eth0` / `br-lan` (`192.168.1.1`) / `eth0.8` with unique factory MACs read from `nvram` (`ethaddr`, `ethaddr_wan`).
+  - Dual-band Wi-Fi (`wlan0` 2.4 GHz `RTL8197G` & `wlan1` 5 GHz `RTL8812FE` PCIe `10ec:f812`) with factory MACs read from `nvram` (`wl1_macaddr`, `wl0_macaddr`) and safe first-boot defaults (`disabled=1`, `encryption=none`, no hardcoded weak PSK).
+  - Persistent `JFFS2` overlay (`7.5 MiB` total / `~7.1 MiB` free) verified across reboots, `zram0` swap (~60 MiB), LuCI web UI, SSH, and full end-to-end `sysupgrade -v -n` flashing.
+  - Always keep a full verified backup of your stock partitions (`boot`, `nvram`, `bdata`, `factory`, `crash`) and UART recovery access (`115200 8N1`) before modifying flash.
 - **Why not official mainline OpenWrt?** As of late 2026, `openwrt/openwrt` does not include the `realtek/rtl8197f` target. Pinning upstream OpenWrt & feeds in `versions.sh` lets userspace packages (e.g., `dropbear`, `dnsmasq`, `uhttpd`, `ubusd`, `mbedtls`, `luci`) track security fixes continuously while keeping the board delta minimal and auditable.
 
 ## Quick Start (Build Locally)
